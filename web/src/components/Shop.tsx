@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import type { Item, Slot } from "@/data/types";
+import { isBrawlItem, type Item, type Slot } from "@/data/types";
 import { state } from "@/state";
+import { tipHandlers } from "./ItemTooltip";
 
 const SLOTS: { id: Slot; label: string }[] = [
   { id: "weapon", label: "Weapon" },
@@ -19,8 +20,13 @@ export function ItemIcon(props: { item: Item; size?: string }) {
 export function Shop() {
   const [slot, setSlot] = createSignal<Slot>("weapon");
   const [q, setQ] = createSignal("");
+  const matching = createMemo(() =>
+    (state.data()?.items ?? []).filter((i) => (q() ? i.name.toLowerCase().includes(q().toLowerCase()) : i.slot === slot())),
+  );
+  /** Street Brawl-only items get their own, clearly marked section */
+  const brawl = createMemo(() => matching().filter(isBrawlItem));
   const tiers = createMemo(() => {
-    const items = (state.data()?.items ?? []).filter((i) => (q() ? i.name.toLowerCase().includes(q().toLowerCase()) : i.slot === slot()));
+    const items = matching().filter((i) => !isBrawlItem(i));
     const byTier = new Map<number, Item[]>();
     for (const i of items) byTier.set(i.tier, [...(byTier.get(i.tier) ?? []), i]);
     return [...byTier.entries()].sort((a, b) => a[0] - b[0]);
@@ -60,7 +66,7 @@ export function Shop() {
                     <button
                       class="flex items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-panel-2"
                       classList={{ "opacity-40": owned().has(it.id) }}
-                      title={`${it.name}${it.active ? " (active)" : ""}\n${it.desc}`}
+                      {...tipHandlers(() => it)}
                       onClick={() => add(it.id)}
                       draggable={true}
                       onDragStart={(e) => {
@@ -82,6 +88,34 @@ export function Shop() {
             </div>
           )}
         </For>
+        <Show when={brawl().length}>
+          <details class="rounded-md border border-brawl/50 bg-brawl/5" open={!!q()}>
+            <summary class="cursor-pointer px-2 py-1.5 text-xs">
+              <span class="brawl-badge">Street Brawl only</span>
+              <span class="ml-2 text-muted">{brawl().length} items · not buyable in normal matches</span>
+            </summary>
+            <div class="grid grid-cols-2 gap-1 p-1 xl:grid-cols-3">
+              <For each={brawl()}>
+                {(it) => (
+                  <button
+                    class="flex items-center gap-2 rounded-md p-1 text-left text-xs hover:bg-panel-2"
+                    classList={{ "opacity-40": owned().has(it.id) }}
+                    {...tipHandlers(() => it)}
+                    onClick={() => add(it.id)}
+                    draggable={true}
+                    onDragStart={(e) => {
+                      e.dataTransfer!.setData("text/x-dlb-item", String(it.id));
+                      e.dataTransfer!.effectAllowed = "copyMove";
+                    }}
+                  >
+                    <ItemIcon item={it} />
+                    <span class="leading-tight">{it.name}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </details>
+        </Show>
       </div>
       <p class="border-t border-line p-2 text-xs text-muted">Click to add to the selected build section, again to remove. Drag onto a section to place it.</p>
     </section>

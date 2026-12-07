@@ -15,7 +15,7 @@ export interface Debuff {
   fireRateSlow: number; // fraction
   healReduction: number; // fraction
   outgoingDamage: number; // negative fraction
-  slow: number; // fraction (kept for display; mobility isn't simulated)
+  slow: number; // movement slow fraction: makes running away (and chasing) slower
   duration: number;
 }
 
@@ -45,8 +45,13 @@ export interface Action {
   ult: boolean;
   /** item class name, for behaviour the engine special-cases (Refresher) */
   special?: string;
-  /** offensive: used on enemies when ready; defensive: when hurt; buff: when fighting */
-  trigger: "offensive" | "defensive" | "buff";
+  /** Echo Shard: key of the imbued ability whose cooldown it resets */
+  imbueTarget?: string;
+  /** offensive: used on enemies when ready; defensive: when hurt; buff: when fighting;
+   *  escape: only used to get away */
+  trigger: "offensive" | "defensive" | "buff" | "escape";
+  /** getting-away value: fraction of the running time it covers (dash, teleport, invisibility, flight) */
+  escape?: number;
   cooldown: number;
   charges: number;
   castDelay: number;
@@ -198,7 +203,7 @@ function readAction(base: Pick<Action, "key" | "name" | "image" | "kind" | "ult"
   };
   debuff.duration =
     duration((first(props, ["BulletResistReductionDuration", "ResistReductionDuration", "DebuffDuration", "SlowDuration", "AbilityDuration"]) ?? [])[1], ctx) || 5;
-  const hasDebuff = debuff.bulletResist || debuff.spiritResist || debuff.fireRateSlow || debuff.healReduction || debuff.outgoingDamage;
+  const hasDebuff = debuff.bulletResist || debuff.spiritResist || debuff.fireRateSlow || debuff.healReduction || debuff.outgoingDamage || debuff.slow;
   if (hasDebuff) notes.push("debuff " + describeDebuff(debuff));
 
   // ---- self sustain ----
@@ -289,6 +294,7 @@ export function describeDebuff(d: Debuff) {
   if (d.fireRateSlow) parts.push(`-${(d.fireRateSlow * 100).toFixed(0)}% fire rate`);
   if (d.healReduction) parts.push(`-${(d.healReduction * 100).toFixed(0)}% healing`);
   if (d.outgoingDamage) parts.push(`${(d.outgoingDamage * 100).toFixed(0)}% damage`);
+  if (d.slow) parts.push(`${(d.slow * 100).toFixed(0)}% slow`);
   return parts.join(", ") + ` (${d.duration.toFixed(1)}s)`;
 }
 
@@ -307,17 +313,89 @@ export function describeBuff(b: Buff) {
   return parts.join(", ") + ` (${b.duration.toFixed(1)}s)`;
 }
 
+/**
+ * Escape tools, hand-picked: the API has no "this is a dash" flag, and
+ * guessing from property names is noisy (GroundDashReductionPercent is a
+ * debuff). Value = fraction of the running-away time one cast covers.
+ * Keys are ability / item names (lower case).
+ */
+export const ESCAPE_TOOLS: Record<string, number> = {
+  // hero abilities
+  "air drop": 0.8, // Ivy: fly off
+  "stone form": 0.35, // Ivy: invulnerable, then drop out
+  "smoke bomb": 0.7, // Haze: invisible
+  "flame dash": 0.5,
+  "disengaging sigil": 0.5,
+  "flawless advance": 0.35,
+  "rising ram": 0.4,
+  "leaping slash": 0.4,
+  "return to shadows": 0.6,
+  "rain of arrows": 0.5,
+  grapple: 0.6,
+  "sanguine retreat": 0.6,
+  traveler: 1,
+  "leech therapy": 0.3,
+  "slice and dice": 0.4,
+  "kingside knight": 0.4,
+  flight: 0.6,
+  "shoulder charge": 0.35,
+  "goo ball": 0.6,
+  "project mind": 1,
+  "enchanter's satchel": 0.4,
+  burrow: 0.5,
+  "ice path": 0.6,
+  "bounce pad": 0.5,
+  slither: 0.5,
+  "quantum entanglement": 0.4,
+  doorway: 0.5,
+  // items
+  "warp stone": 0.6,
+  "majestic leap": 0.6,
+  "magic carpet": 0.5,
+  "shadow weave": 0.6,
+  fleetfoot: 0.3,
+  unstoppable: 0.25,
+  "dispel magic": 0.15,
+};
+
+/** abilities that make the caster invulnerable for their duration */
+const INVULNERABLE = new Set(["stone form", "enchanter's satchel"]);
+
+/** tag an action as an escape tool; pure movement/stealth becomes an "escape"-only action */
+function markEscape(a: Action, name: string, props: Props, ctx: Ctx) {
+  const key = name.toLowerCase();
+  if (INVULNERABLE.has(key)) {
+    a.buff = { ...(a.buff ?? ZERO_BUFF), immune: true, duration: duration(props.AbilityDuration, ctx) || 2 };
+    a.notes.push(`invulnerable ${a.buff.duration.toFixed(1)}s`);
+    a.passive = false;
+  }
+  const esc = ESCAPE_TOOLS[key];
+  if (!esc) return;
+  a.escape = esc;
+  a.notes.push(`movement: ${Math.round(esc * 100)}% of a getaway, or closes on a runner`);
+  if (a.passive || a.trigger === "buff") {
+    a.trigger = "escape";
+    a.passive = false;
+  }
+}
+
 export function abilityAction(owned: OwnedAbility, stats: Stats): Action {
-  const ctx: Ctx = { sp: stats.spiritPower, durationBonus: stats.durationBonus, cdr: stats.cdr };
+  // items imbued into this ability add to its own spirit power, duration and cooldown reduction
+  const im = owned.imbued;
+  const cdr = 1 - (1 - stats.cdr) * (im?.cdr ?? []).reduce((m, r) => m * (1 - r), 1);
+  const ctx: Ctx = { sp: stats.spiritPower + (im?.spiritPower ?? 0), durationBonus: stats.durationBonus + (im?.durationBonus ?? 0), cdr };
   const cdProp = owned.props.AbilityCooldown;
-  const cdMult = (cdProp?.st === "ETechCooldown" || !cdProp?.st ? 1 - stats.cdr : 1) * (owned.ability.ult ? 1 - stats.ultCdr : 1);
+  const cdMult = (cdProp?.st === "ETechCooldown" || !cdProp?.st ? 1 - cdr : 1) * (owned.ability.ult ? 1 - stats.ultCdr : 1);
   const a = readAction(
     { key: `a${owned.ability.id}`, name: owned.ability.name, image: owned.ability.image, kind: "ability", ult: owned.ability.ult },
     owned.props,
     ctx,
     cdMult,
   );
-  a.charges += a.charges > 1 ? stats.bonusCharges : 0;
+  if (a.charges > 1) a.charges += stats.bonusCharges + (im?.charges ?? 0);
+  else if (im?.chargesNonCharge) a.charges += im.chargesNonCharge;
+  if (im) a.notes.push(`imbued: ${im.items.map((i) => i.name).join(", ")}`);
+  markEscape(a, owned.ability.name, owned.props, ctx);
   return a;
 }
 
@@ -389,6 +467,7 @@ const ITEM_ACTION_OVERRIDES: Record<string, (a: Action, it: Item, ctx: Ctx) => v
     a.pctDot = { pct: ((it.props.PercentDamage?.v ?? 35) / 100) * 0.4 / (duration(it.props.AbilityDuration, ctx) || 4.5), duration: duration(it.props.AbilityDuration, ctx) || 4.5 };
   },
   upgrade_ability_refresher: (a) => ((a.trigger = "offensive"), (a.notes = ["resets ability cooldowns"])),
+  upgrade_ability_power_shard: (a) => (a.trigger = "offensive"), // Echo Shard: target + cooldown set in makeKit
   upgrade_glitch: (a) => ((a.debuff = { ...ZERO_DEBUFF, outgoingDamage: -0.25, duration: 3.25 }), (a.silence = 3.25), (a.skillshot = false)), // Cursed Relic
   upgrade_mystical_piano: (a) => (a.stun = 2),
   upgrade_unstable_concoction: (a) => ((a.trigger = "buff"), (a.buff = { ...ZERO_BUFF, weaponDamage: 1.5, spiritPower: 150, duration: 4 })),
@@ -409,10 +488,7 @@ const ITEM_ACTION_OVERRIDES: Record<string, (a: Action, it: Item, ctx: Ctx) => v
 };
 
 /** Items with no combat value in this model (mobility, farming...): skipped as actions */
-const IGNORED_ACTIVES = new Set([
-  "upgrade_goose_egg", "upgrade_cloaking_device_active", "upgrade_rocket_booster", "upgrade_fleetfoot_boots",
-  "upgrade_magic_carpet", "upgrade_non_player_bonus_sacrifice",
-]);
+const IGNORED_ACTIVES = new Set(["upgrade_goose_egg", "upgrade_non_player_bonus_sacrifice"]);
 
 export function itemActions(items: Item[], stats: Stats): Action[] {
   const ctx: Ctx = { sp: stats.spiritPower, durationBonus: stats.durationBonus, cdr: 0 };
@@ -427,6 +503,7 @@ export function itemActions(items: Item[], stats: Stats): Action[] {
       override(a, it, ctx);
       a.passive = false;
     }
+    markEscape(a, it.name, it.props, ctx);
     out.push(a);
   }
   return out;
@@ -595,19 +672,29 @@ export function itemProcs(items: Item[], stats: Stats): Procs {
         procs.closeRange = true;
         break;
     }
-    // generic passive on-hit debuffs (shred, anti-heal, fire-rate slow) from weapon/vitality items
-    if (!it.active && !["upgrade_hollow_point_rounds", "upgrade_banshee_slugs", "upgrade_headshot_booster2", "upgrade_inhibitor", "upgrade_toxic_bullets", "upgrade_escalating_exposure"].includes(it.className)) {
-      const d: Debuff = { ...ZERO_DEBUFF, duration: V(it, "DebuffDuration", 0) || V(it, "AbilityDuration", 0) || V(it, "FireRateSlowDuration", 0) || 5 };
+    // generic passive on-hit debuffs (shred, anti-heal, fire-rate and movement slows) from items.
+    // Melee items are skipped: melee isn't simulated.
+    if (!it.active && !SPECIAL_DEBUFF_ITEMS.has(it.className) && !MELEE_ITEMS.has(it.className)) {
+      const d: Debuff = { ...ZERO_DEBUFF, duration: V(it, "DebuffDuration", 0) || V(it, "SlowDuration", 0) || V(it, "AbilityDuration", 0) || V(it, "FireRateSlowDuration", 0) || 5 };
       const neg = (k: string) => (it.props[k] ? Math.min(0, it.props[k].v) / 100 : 0);
       d.bulletResist = neg("BulletArmorReduction") + neg("BulletResistReduction");
       d.spiritResist = neg("TechArmorDamageReduction") + neg("MagicResistReduction");
       d.fireRateSlow = it.props.FireRateSlow ? it.props.FireRateSlow.v / 100 : 0;
       d.healReduction = it.props.HealAmpReceivePenaltyPercent ? -it.props.HealAmpReceivePenaltyPercent.v / 100 : 0;
-      if (d.bulletResist || d.spiritResist || d.fireRateSlow || d.healReduction) (it.slot === "spirit" ? procs.spiritDebuffs : procs.bulletDebuffs).push(d);
+      d.slow = Math.max(it.props.SlowPercent?.v ?? 0, it.props.MovementSpeedSlow?.v ?? 0) / 100;
+      // build-up slows (Slowing Bullets, Weighted Shots) only proc after a stream of hits: about half uptime
+      if (it.props.BuildUpPerShot) d.slow *= 0.5;
+      if (d.bulletResist || d.spiritResist || d.fireRateSlow || d.healReduction || d.slow) (it.slot === "spirit" ? procs.spiritDebuffs : procs.bulletDebuffs).push(d);
     }
   }
   return procs;
 }
+
+/** items whose on-hit debuffs have their own handlers above */
+const SPECIAL_DEBUFF_ITEMS = new Set([
+  "upgrade_hollow_point_rounds", "upgrade_banshee_slugs", "upgrade_headshot_booster2", "upgrade_inhibitor", "upgrade_toxic_bullets", "upgrade_escalating_exposure",
+]);
+const MELEE_ITEMS = new Set(["upgrade_boxing_glove", "upgrade_crushing_fists", "upgrade_lifestrike_gauntlets", "upgrade_melee_charge", "upgrade_acolytes_glove", "upgrade_spirit_snatch", "upgrade_runed_gauntlets", "upgrade_melee_rebuttal"]);
 
 /** Everything the engine needs for one fighter, precomputed once per loadout. */
 export interface Kit {
@@ -639,6 +726,17 @@ export function makeKit(loadout: Loadout): Kit {
       }
     }
   }
-  const actions = [...abilityActions, ...itemActions(loadout.items, loadout.stats)].filter((a) => !a.passive);
+  const items = itemActions(loadout.items, loadout.stats);
+  // Echo Shard resets its imbued ability; its own cooldown grows by that ability's cooldown
+  for (const a of items) {
+    if (a.special !== "upgrade_ability_power_shard") continue;
+    const id = Number(a.key.slice(1));
+    const target = abilityActions.find((x) => x.key === `a${loadout.imbues[id]}`);
+    if (!target) continue;
+    a.imbueTarget = target.key;
+    a.cooldown += target.cooldown * ((loadout.items.find((i) => i.id === id)?.props.ImbuedCooldownMultiplier?.v ?? 100) / 100);
+    a.notes = [`resets ${target.name}'s cooldown`];
+  }
+  const actions = [...abilityActions, ...items].filter((a) => !a.passive);
   return { loadout, actions, abilityActions, procs };
 }

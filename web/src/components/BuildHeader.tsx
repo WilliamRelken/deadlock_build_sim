@@ -109,7 +109,7 @@ export function BuildHeader() {
           value=""
           onChange={(e) => {
             const cb = community().find((c) => String(c.id) === e.currentTarget.value);
-            if (cb) loadBuild({ name: cb.name, heroId: cb.heroId, items: cb.items, categories: cb.categories, abilityOrder: cb.abilityOrder, sourceBuildId: cb.id });
+            if (cb) loadBuild({ name: cb.name, heroId: cb.heroId, items: cb.items, categories: cb.categories, abilityOrder: cb.abilityOrder, imbues: cb.imbues, sourceBuildId: cb.id });
             e.currentTarget.value = "";
           }}
         >

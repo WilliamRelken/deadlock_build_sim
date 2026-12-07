@@ -1,5 +1,5 @@
 // Scenario definitions and the Monte Carlo runner that aggregates many fights.
-import type { Build, GameData, Item } from "@/data/types";
+import { isBrawlItem, type Build, type GameData, type Item } from "@/data/types";
 import { makeKit, type Kit } from "./effects";
 import { DEFAULT_PARAMS, DEFAULT_SKILL, simulateFight, type FighterSpec, type FightResult, type SimParams, type Skill } from "./engine";
 import { makeLoadout, type LoadoutOverrides } from "./loadout";
@@ -18,12 +18,12 @@ export interface Scenario {
 }
 
 export const SCENARIOS: Scenario[] = [
-  { id: "duel", name: "1v1 Duel", blurb: "You against one random enemy hero on its popular build.", allies: 0, enemies: 1, maxTime: 30, distance: [8, 30], aoeSpread: 0 },
-  { id: "1v2", name: "1v2 Outnumbered", blurb: "Caught by two. Can you trade a kill, or at least stall?", allies: 0, enemies: 2, maxTime: 30, distance: [8, 25], aoeSpread: 0.4 },
-  { id: "1v3", name: "1v3 Gank", blurb: "Three-man gank. Mostly a test of how long you stay alive.", allies: 0, enemies: 3, maxTime: 30, distance: [8, 22], aoeSpread: 0.4 },
-  { id: "2v1", name: "2v1 Advantage", blurb: "You and a random ally collapse on one enemy.", allies: 1, enemies: 1, maxTime: 30, distance: [8, 25], aoeSpread: 0.4 },
-  { id: "2v2", name: "2v2 Skirmish", blurb: "Lane-style skirmish with a random ally.", allies: 1, enemies: 2, maxTime: 35, distance: [10, 28], aoeSpread: 0.35 },
-  { id: "6v6", name: "6v6 Teamfight", blurb: "Full teamfight with five random allies against six enemies.", allies: 5, enemies: 6, maxTime: 45, distance: [10, 30], aoeSpread: 0.3 },
+  { id: "duel", name: "1v1 Duel", blurb: "You against one random enemy hero on its popular build.", allies: 0, enemies: 1, maxTime: 60, distance: [8, 30], aoeSpread: 0 },
+  { id: "1v2", name: "1v2 Outnumbered", blurb: "Caught by two. Can you trade a kill, or at least stall?", allies: 0, enemies: 2, maxTime: 60, distance: [8, 25], aoeSpread: 0.4 },
+  { id: "1v3", name: "1v3 Gank", blurb: "Three-man gank. Mostly a test of how long you stay alive.", allies: 0, enemies: 3, maxTime: 60, distance: [8, 22], aoeSpread: 0.4 },
+  { id: "2v1", name: "2v1 Advantage", blurb: "You and a random ally collapse on one enemy.", allies: 1, enemies: 1, maxTime: 60, distance: [8, 25], aoeSpread: 0.4 },
+  { id: "2v2", name: "2v2 Skirmish", blurb: "Lane-style skirmish with a random ally.", allies: 1, enemies: 2, maxTime: 60, distance: [10, 28], aoeSpread: 0.35 },
+  { id: "6v6", name: "6v6 Teamfight", blurb: "Full teamfight with five random allies against six enemies.", allies: 5, enemies: 6, maxTime: 75, distance: [10, 30], aoeSpread: 0.3 },
 ];
 
 /** real-data situation key ("1v2", "6v6"...) for a scenario */
@@ -109,8 +109,10 @@ export class Simulator {
 
   constructor(private data: GameData) {
     this.itemsById = new Map(data.items.map((i) => [i.id, i]));
+    // opponents and allies play normal matches: never give them Street Brawl-only items
+    const brawl = new Set(data.items.filter(isBrawlItem).map((i) => i.id));
     this.rosters = data.heroes.flatMap((h) =>
-      (data.communityBuilds[h.id] || []).map((b) => ({ name: b.name, heroId: h.id, items: b.items, abilityOrder: b.abilityOrder, sourceBuildId: b.id })),
+      (data.communityBuilds[h.id] || []).map((b) => ({ name: b.name, heroId: h.id, items: b.items.filter((id) => !brawl.has(id)), abilityOrder: b.abilityOrder, imbues: b.imbues, sourceBuildId: b.id })),
     );
   }
 

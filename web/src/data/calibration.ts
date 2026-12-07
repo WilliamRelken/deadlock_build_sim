@@ -36,8 +36,8 @@ export interface SimCalibration {
   fit: Record<
     string,
     {
-      real: { death: number; escape: number | null; wipe: number; timeToDeath: number | null; n: number };
-      sim: { death: number; escape: number | null; wipe: number; timeToDeath: number | null };
+      real: { death: number; escape: number | null; wipe: number; timeToDeath: number | null; duration?: number | null; lowRate?: number | null; n: number };
+      sim: { death: number; escape: number | null; wipe: number; timeToDeath: number | null; duration?: number; lowRate?: number };
     }
   >;
 }

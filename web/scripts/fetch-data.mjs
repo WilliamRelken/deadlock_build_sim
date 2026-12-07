@@ -157,6 +157,71 @@ for (const h of heroesRaw) {
 }
 heroes.sort((a, b) => a.name.localeCompare(b.name));
 
+
+/** Tooltip HTML -> plain text with **bold** for highlights and \n for line breaks (inline svg icons dropped). */
+function tipText(html) {
+  return (html || "")
+    .replace(/<svg[\s\S]*?<\/svg>/g, "")
+    .replace(/\s*\n\s*/g, " ")
+    .replace(/<br\s*\/?>/g, "\n")
+    .replace(/<span class="highlight[^"]*">([\s\S]*?)<\/span>/g, "**$1**")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .trim();
+}
+
+/**
+ * The in-game item tooltip: sections (innate / passive / active), each with
+ * labelled stat lines and its description, plus the section's cooldown.
+ */
+function itemTip(i) {
+  const P = i.properties || {};
+  const stat = (name, elevated) => {
+    const p = P[name];
+    const v = num(p?.value);
+    if (!p?.label || v === undefined || v === 0) return null;
+    const sign = p.prefix === "{s:sign}" ? (v > 0 ? "+" : "") : p.prefix === "+" || p.prefix === "-" ? p.prefix : "";
+    const shown = p.prefix === "-" ? Math.abs(v) : v;
+    return { label: p.label, value: `${sign}${+shown.toFixed(2)}${p.postfix || ""}`, ...(elevated ? { big: 1 } : {}) };
+  };
+  const sections = [];
+  for (const sec of i.tooltip_sections || []) {
+    const type = sec.section_type || "innate";
+    const stats = [];
+    const text = [];
+    for (const a of sec.section_attributes || []) {
+      for (const n of a.elevated_properties || []) stats.push(stat(n, true));
+      for (const n of [...(a.important_properties || []), ...(a.properties || [])]) stats.push(stat(n, false));
+      if (a.loc_string) text.push(tipText(a.loc_string));
+    }
+    const cd = num(P.AbilityCooldown?.value);
+    const out = { type, stats: stats.filter(Boolean) };
+    if (text.length) out.text = text.join("\n\n");
+    if (type !== "innate" && cd) out.cooldown = cd;
+    if (out.stats.length || out.text) sections.push(out);
+  }
+  return sections;
+}
+
+/**
+ * Imbue items (Echo Shard, Compress Cooldown...) attach to one ability. Their
+ * "innate" stats are global; everything in their passive / active sections
+ * (and anything named Imbue* / *Charged*) only affects the imbued ability:
+ * flag those props with i: 1 so the stat sheet leaves them out.
+ */
+function imbueScope(i, out) {
+  if (!i.imbue) return out;
+  const innate = new Set();
+  for (const sec of i.tooltip_sections || [])
+    if ((sec.section_type || "innate") === "innate")
+      for (const a of sec.section_attributes || [])
+        for (const n of [...(a.properties || []), ...(a.important_properties || []), ...(a.elevated_properties || [])]) innate.add(n);
+  for (const [name, o] of Object.entries(out)) if (!innate.has(name) || /Imbue|Charged/.test(name)) o.i = 1;
+  return out;
+}
+
 const items = itemsRaw
   .filter((i) => i.type === "upgrade" && i.shopable)
   .map((i) => ({
@@ -169,8 +234,12 @@ const items = itemsRaw
     cost: i.cost,
     active: !!i.is_active_item,
     components: (i.component_items || []).map((c) => byClass.get(c)?.id).filter(Boolean),
-    props: props(i.properties),
+    props: imbueScope(i, props(i.properties)),
+    // Street Brawl-only items (the tier-5 set): art lives under /items/brawl/
+    ...([i.shop_image, i.image].some((u) => (u || "").includes("/items/brawl/")) ? { brawl: true } : {}),
+    ...(i.imbue ? { imbue: i.imbue === "imbue_active_non_ult" ? "non_ult" : "any" } : {}),
     desc: (i.description?.desc || "").replace(/<[^>]+>/g, "").slice(0, 400),
+    tip: itemTip(i),
   }))
   .sort((a, b) => a.slot.localeCompare(b.slot) || a.tier - b.tier || a.name.localeCompare(b.name));
 const itemIds = new Set(items.map((i) => i.id));
@@ -180,10 +249,12 @@ function normalizeBuild(hb) {
   const seen = new Set();
   const order = [];
   const categories = [];
+  const imbues = {};
   for (const cat of hb.details?.mod_categories || []) {
     const items = [];
     for (const m of cat.mods || [])
       if (itemIds.has(m.ability_id) && !seen.has(m.ability_id)) {
+        if (m.imbue_target_ability_id) imbues[m.ability_id] = m.imbue_target_ability_id;
         seen.add(m.ability_id);
         order.push(m.ability_id);
         items.push(m.ability_id);
@@ -196,6 +267,7 @@ function normalizeBuild(hb) {
     heroId: hb.hero_id,
     items: order,
     categories,
+    ...(Object.keys(imbues).length ? { imbues } : {}),
     abilityOrder: (hb.details?.ability_order?.currency_changes || []).map((c) => ({ id: c.ability_id, kind: c.currency_type, delta: c.delta })),
   };
 }

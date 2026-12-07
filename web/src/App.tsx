@@ -2,6 +2,7 @@ import { onMount, Show } from "solid-js";
 import { BuildHeader } from "@/components/BuildHeader";
 import { BuildPanel } from "@/components/BuildPanel";
 import { Loadout } from "@/components/Loadout";
+import { ItemTooltip } from "@/components/ItemTooltip";
 import { Shop } from "@/components/Shop";
 import { Results, run, SimControls } from "@/components/Simulate";
 import { decodeBuild } from "@/data/import";
@@ -67,18 +68,21 @@ export default function App() {
       </header>
       <Show when={state.data()} fallback={<p class="text-muted">{state.error() ?? "Loading game data…"}</p>}>
         <BuildHeader />
-        <div class="grid gap-3 lg:h-[640px] lg:grid-cols-[1.15fr_0.85fr_1fr]">
+        <div class="grid gap-3 lg:h-[700px] lg:grid-cols-[1fr_1.15fr_0.95fr]">
           <Shop />
           <BuildPanel />
           <Loadout />
         </div>
+        <ItemTooltip />
         <SimControls />
         <Results />
         <footer class="pt-4 pb-8 text-xs leading-relaxed text-muted">
-          A statistical model, not the game: fights are simulated from item and ability numbers (gun DPS, falloff, accuracy,
-          resists, procs, cooldowns, stuns) without movement, cover, melee or positioning. Hero abilities are read generically
-          from their tooltip values, so the "abilities as simulated" panel shows exactly what each one does here. Use it to
-          compare builds against each other, not as a prediction of a real match. Not affiliated with Valve.
+          A statistical model, not the game: fights are simulated from item and ability numbers (gun DPS, falloff, resists,
+          procs, cooldowns, stuns, slows) without real movement, cover or melee. Whether people commit or just poke, when
+          they run, and how often a getaway works are fitted to tens of thousands of real fights per rank band; your build
+          changes those odds through escape tools, mobility, stuns, slows and survivability. Hero abilities are read
+          generically from their tooltip values (see "what each one does in the simulation"), so individual heroes can be
+          over- or underrated: compare against the "Real" columns. Not affiliated with Valve.
         </footer>
       </Show>
     </div>

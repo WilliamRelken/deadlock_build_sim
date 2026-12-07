@@ -5,7 +5,7 @@
 import { createMemo, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import type { Action, Kit } from "@/sim/effects";
-import type { OwnedAbility } from "@/sim/loadout";
+import { imbueOptions, type OwnedAbility } from "@/sim/loadout";
 import { fmt, state } from "@/state";
 
 const ABILITY_KEYS = ["1", "2", "3", "4"];
@@ -66,6 +66,8 @@ function CastButton(props: {
   hotkey: string;
   locked?: boolean;
   big?: boolean;
+  /** items imbued into this ability */
+  imbued?: { name: string; image: string | null }[];
   now: number;
   timers: Timers;
   onCast: () => void;
@@ -108,6 +110,11 @@ function CastButton(props: {
         </span>
       </Show>
       <span class="absolute top-0 left-0.5 text-[9px] font-semibold text-ink/70">{props.hotkey}</span>
+      <Show when={props.imbued?.length}>
+        <span class="absolute top-0 right-0 flex" title={`Imbued: ${props.imbued!.map((i) => i.name).join(", ")}`}>
+          <For each={props.imbued}>{(i) => <img src={i.image ?? ""} alt="" class="h-3.5 w-3.5 rounded-sm bg-spirit/40 object-contain" />}</For>
+        </span>
+      </Show>
       <Show when={maxCharges() > 1}>
         <span class="absolute right-0.5 bottom-0 rounded bg-bg/80 px-0.5 text-[10px] font-semibold text-accent">{available()}</span>
       </Show>
@@ -158,6 +165,8 @@ export function AbilityBoard(props: { kit: Kit }) {
   // anything with a cooldown can be tried here, even utility the fight model doesn't simulate
   const castable = createMemo(() => new Set([...props.kit.actions.map((a) => a.key), ...props.kit.abilityActions.filter((a) => a.hasCooldown).map((a) => a.key)]));
   const items = createMemo(() => props.kit.actions.filter((a) => a.kind === "item"));
+  /** owned items that attach to an ability */
+  const imbueItems = createMemo(() => props.kit.loadout.items.filter((i) => i.imbue));
 
   function cast(a: Action | undefined) {
     if (!a || !castable().has(a.key)) return;
@@ -175,6 +184,8 @@ export function AbilityBoard(props: { kit: Kit }) {
     if (dur) setTimers("activeUntil", a.key, now + dur);
     if (a.special === "upgrade_ability_refresher")
       for (const ab of props.kit.abilityActions) setTimers("ready", ab.key, []);
+    // Echo Shard: resets the ability it's imbued into
+    if (a.imbueTarget) setTimers("ready", a.imbueTarget, []);
     clock.runUntil(Math.max(next, now + dur));
   }
 
@@ -197,25 +208,29 @@ export function AbilityBoard(props: { kit: Kit }) {
   return (
     <div>
       <div class="mb-2 flex items-center gap-2">
-        <h3 class="label">Abilities</h3>
-        <div class="ml-auto flex overflow-hidden rounded-md border border-line text-[11px]" role="group" aria-label="Loadout mode">
-          <button
-            class="px-2 py-0.5"
-            classList={{ "bg-accent/25 text-accent": !custom(), "text-muted hover:text-ink": custom() }}
-            title="Items bought in build order with the soul slider; ability ranks from your level"
-            onClick={() => state.setMode("auto")}
-          >
-            Auto
-          </button>
-          <button
-            class="px-2 py-0.5"
-            classList={{ "bg-accent/25 text-accent": custom(), "text-muted hover:text-ink": !custom() }}
-            title="Pick exactly which build items you own (click them in the build) and set ability ranks yourself"
-            onClick={() => state.setMode("custom")}
-          >
-            Custom
-          </button>
-        </div>
+        <h3 class="label">Abilities as simulated</h3>
+        {/* badge: click to switch between the soul slider's auto-buy and hand-picked purchases / ranks */}
+        <button
+          class="rounded-full border px-2 py-px text-[10px] font-bold tracking-wider uppercase transition"
+          classList={{
+            "border-accent bg-accent text-black shadow-[0_0_10px_rgba(227,184,92,0.45)]": custom(),
+            "border-line text-muted hover:border-accent/60 hover:text-ink": !custom(),
+          }}
+          aria-pressed={custom()}
+          title={
+            custom()
+              ? "Custom: you buy/sell build items (click their cards) and set ability ranks. Click to go back to auto (soul slider)."
+              : "Auto: items bought in build order with the soul slider, ranks from your level. Click for Custom: buy items yourself and set ranks."
+          }
+          onClick={() => state.setMode(custom() ? "auto" : "custom")}
+        >
+          {custom() ? "✓ Custom" : "Custom"}
+        </button>
+        <Show when={custom()}>
+          <span class="ml-auto truncate text-[10px] text-muted">
+            {props.kit.loadout.items.length} items · {props.kit.loadout.items.reduce((s, i) => s + i.cost, 0).toLocaleString()} souls
+          </span>
+        </Show>
       </div>
 
       {/* HUD */}
@@ -233,6 +248,7 @@ export function AbilityBoard(props: { kit: Kit }) {
                     name={o.ability.name}
                     hotkey={ABILITY_KEYS[i()]}
                     locked={!o.unlocked}
+                    imbued={o.imbued?.items}
                     now={clock.now()}
                     timers={timers}
                     onCast={() => (!o.unlocked && custom() ? state.setRank(o.ability.id, 0) : cast(action()))}
@@ -255,7 +271,7 @@ export function AbilityBoard(props: { kit: Kit }) {
             </For>
           </div>
         </Show>
-        <div class="mt-2 flex items-center gap-2 text-[11px] text-muted">
+        <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] whitespace-nowrap text-muted">
           <span>
             Cooldown reduction {fmt.pct(props.kit.loadout.stats.cdr)}
             {props.kit.loadout.stats.itemCdr ? ` · items ${fmt.pct(props.kit.loadout.stats.itemCdr)}` : ""}
@@ -272,8 +288,42 @@ export function AbilityBoard(props: { kit: Kit }) {
         </div>
       </div>
 
+      <Show when={imbueItems().length}>
+        <div class="mt-2 space-y-1">
+          <h4 class="label text-[10px]">Imbues</h4>
+          <For each={imbueItems()}>
+            {(it) => (
+              <div class="flex items-center gap-2 text-xs">
+                <img src={it.image ?? ""} alt="" class="h-6 w-6 shrink-0 rounded bg-spirit/25 object-contain" />
+                <span class="min-w-0 flex-1 truncate" title={it.name}>
+                  {it.name}
+                </span>
+                <div class="flex gap-0.5" role="group" aria-label={`Imbue ${it.name} into`}>
+                  <For each={imbueOptions(it, props.kit.loadout.abilities.map((o) => o.ability))}>
+                    {(ab) => (
+                      <button
+                        class="h-6 w-6 rounded border p-0.5 transition"
+                        classList={{
+                          "border-spirit bg-spirit/30": props.kit.loadout.imbues[it.id] === ab.id,
+                          "border-line opacity-50 hover:opacity-100": props.kit.loadout.imbues[it.id] !== ab.id,
+                        }}
+                        title={`Imbue into ${ab.name}`}
+                        aria-pressed={props.kit.loadout.imbues[it.id] === ab.id}
+                        onClick={() => state.setImbue(it.id, ab.id)}
+                      >
+                        <img src={ab.image ?? ""} alt={ab.name} class="h-full w-full object-contain" />
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+
       <details class="mt-2">
-        <summary class="cursor-pointer text-xs text-muted hover:text-ink">How each one is simulated</summary>
+        <summary class="cursor-pointer text-xs text-muted hover:text-ink">What each one does in the simulation</summary>
         <ul class="mt-1">
           <For each={[...props.kit.abilityActions, ...items()]}>{(a) => <ActionRow a={a} />}</For>
         </ul>

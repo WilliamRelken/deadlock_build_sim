@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { isBrawlItem } from "@/data/types";
 import { BAND_LABELS, bracketFor, type Band, type CalibrationCell } from "@/data/calibration";
 import type { Build } from "@/data/types";
 import { runSimulation } from "@/lib/simClient";
@@ -57,6 +58,7 @@ export async function run() {
 }
 
 export function SimControls() {
+  const brawlItems = () => state.build.items.map((id) => state.itemsById().get(id)).filter((i): i is NonNullable<typeof i> => !!i && isBrawlItem(i));
   const toggleScenario = (id: string) =>
     state.setSettings("scenarios", (xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : SCENARIOS.map((s) => s.id).filter((s) => s === id || xs.includes(s))));
 
@@ -142,6 +144,15 @@ export function SimControls() {
             <div class="h-full bg-accent transition-[width]" style={{ width: `${(p().done / p().total) * 100}%` }} />
           </div>
         )}
+      </Show>
+      <Show when={brawlItems().length}>
+        <p class="text-sm">
+          <span class="brawl-badge">Street Brawl only</span>{" "}
+          <span class="text-muted">
+            This build includes {brawlItems().map((i) => i.name).join(", ")}, which can't be bought in normal matches. The simulation still uses
+            {brawlItems().length > 1 ? " them" : " it"}, against opponents on normal builds.
+          </span>
+        </p>
       </Show>
       <Show when={state.error()}>
         <p class="text-sm text-loss">{state.error()}</p>

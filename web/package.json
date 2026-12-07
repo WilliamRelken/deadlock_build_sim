@@ -9,6 +9,7 @@
     "data": "node scripts/fetch-data.mjs",
     "smoke": "tsx scripts/sim-smoke.ts",
     "calibrate": "tsx scripts/calibrate.ts",
+    "what-if": "tsx scripts/what-if.ts",
     "lint": "eslint ."
   },
   "dependencies": {

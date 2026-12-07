@@ -21,6 +21,7 @@ export function normalizeBuild(b: Build): Build {
     items: categories.flatMap((c) => c.items),
     categories,
     abilityOrder: b.abilityOrder ? [...b.abilityOrder] : [],
+    imbues: { ...(b.imbues ?? {}) },
     sourceBuildId: b.sourceBuildId,
   };
 }
@@ -28,7 +29,7 @@ export function normalizeBuild(b: Build): Build {
 export const state = createRoot(() => {
   const [data, setData] = createSignal<GameData | null>(null);
   const [calibration, setCalibration] = createSignal<Calibration | null>(null);
-  const [build, setBuild] = createStore<Build>({ name: "", heroId: 0, items: [], categories: [{ name: "Build", items: [] }], abilityOrder: [] });
+  const [build, setBuild] = createStore<Build>({ name: "", heroId: 0, items: [], categories: [{ name: "Build", items: [] }], abilityOrder: [], imbues: {} });
   /** "Custom" sandbox: hand-picked purchases and ability ranks instead of the soul slider's auto-buy */
   const [sandbox, setSandbox] = createStore({
     mode: "auto" as "auto" | "custom",
@@ -70,7 +71,7 @@ export const state = createRoot(() => {
     if (!d || !hero()) return null;
     try {
       // touch the store fields so the memo tracks them
-      const b: Build = { name: build.name, heroId: build.heroId, items: [...build.items], abilityOrder: build.abilityOrder ? [...build.abilityOrder] : [] };
+      const b: Build = { name: build.name, heroId: build.heroId, items: [...build.items], abilityOrder: build.abilityOrder ? [...build.abilityOrder] : [], imbues: { ...build.imbues } };
       return makeKit(makeLoadout(d, itemsById(), b, souls(), overrides()));
     } catch (err) {
       console.error(err);
@@ -141,6 +142,12 @@ export const state = createRoot(() => {
     persist();
   }
 
+  /** imbue an item into an ability (saved with the build) */
+  function setImbue(itemId: number, abilityId: number) {
+    setBuild("imbues", { ...build.imbues, [itemId]: abilityId });
+    persist();
+  }
+
   // ---- custom sandbox ----
   function setMode(mode: "auto" | "custom") {
     if (mode === "custom" && sandbox.mode === "auto") {
@@ -202,7 +209,7 @@ export const state = createRoot(() => {
     data, setData, calibration, setCalibration, bandSkill, yourSkill, build, setBuild, souls, setSouls, settings, setSettings,
     result, setResult, progress, setProgress, error, setError,
     itemsById, heroesById, hero, kit, persist, restore, snapshot,
-    sandbox, setSandbox, overrides, setMode, toggleOwned, setRank,
+    sandbox, setSandbox, overrides, setMode, toggleOwned, setRank, setImbue,
     activeCategory, setActiveCategory, setCategories, addItem, removeItem, moveItem, addCategory, renameCategory, removeCategory, loadBuild,
   };
 });
@@ -210,7 +217,7 @@ export const state = createRoot(() => {
 export function popularBuild(d: GameData, heroId: number): Build | null {
   const cb = d.communityBuilds[heroId]?.[0];
   return cb
-    ? normalizeBuild({ name: cb.name, heroId, items: [...cb.items], categories: cb.categories, abilityOrder: [...cb.abilityOrder], sourceBuildId: cb.id })
+    ? normalizeBuild({ name: cb.name, heroId, items: [...cb.items], categories: cb.categories, abilityOrder: [...cb.abilityOrder], imbues: cb.imbues, sourceBuildId: cb.id })
     : null;
 }
 

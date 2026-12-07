@@ -45,6 +45,19 @@ export interface OwnedAbility {
   rank: number;
   /** props with purchased upgrades applied */
   props: Props;
+  /** bonuses from items imbued into this ability */
+  imbued?: ImbueBonus;
+}
+
+export interface ImbueBonus {
+  items: { id: number; name: string; image: string | null }[];
+  /** cooldown reductions (stack like resists) */
+  cdr: number[];
+  durationBonus: number;
+  spiritPower: number;
+  /** extra charges for abilities that already have charges / for ones that don't */
+  charges: number;
+  chargesNonCharge: number;
 }
 
 export interface Loadout {
@@ -56,6 +69,8 @@ export interface Loadout {
   items: Item[];
   spent: Record<"weapon" | "vitality" | "spirit", number>;
   stats: Stats;
+  /** imbue item id -> ability id, for owned imbue items */
+  imbues: Record<number, number>;
   abilities: OwnedAbility[];
 }
 
@@ -100,7 +115,7 @@ export function itemStats(items: Item[]) {
   let healthPct = 0;
   for (const it of items) {
     for (const pr of Object.values(it.props)) {
-      if (pr.c || !pr.p) continue;
+      if (pr.c || !pr.p || pr.i) continue;
       if (pr.p === "MODIFIER_VALUE_TECH_POWER_PERCENT") spiritPct += pr.v / 100;
       else if (pr.p === "MODIFIER_VALUE_HEALTH_MAX_PERCENT" || pr.p === "MODIFIER_VALUE_BASE_HEALTH_PERCENT") healthPct += pr.v / 100;
       else applyProvided(acc, pr.p, pr.v);
@@ -276,5 +291,45 @@ export function makeLoadout(data: GameData, itemsById: Map<number, Item>, build:
       o.ability.id in r ? { ability: o.ability, unlocked: true, rank: r[o.ability.id], props: applyUpgrades(o.ability, r[o.ability.id]) } : o,
     );
   }
-  return { hero, build, souls, level, boons, items, spent, stats, abilities };
+  const imbues = resolveImbues(items, heroAbilities, build.imbues);
+  abilities = applyImbues(abilities, items, imbues);
+  return { hero, build, souls, level, boons, items, spent, stats, abilities, imbues };
+}
+
+/** abilities an imbue item can go into */
+export function imbueOptions(item: Item, abilities: Ability[]) {
+  return abilities.filter((a) => item.imbue === "any" || !a.ult);
+}
+
+/**
+ * Where each owned imbue item goes: the build's choice when it's allowed,
+ * otherwise the non-ultimate ability with the longest base cooldown.
+ */
+export function resolveImbues(items: Item[], abilities: Ability[], chosen: Record<number, number> = {}) {
+  const out: Record<number, number> = {};
+  for (const it of items) {
+    if (!it.imbue) continue;
+    const options = imbueOptions(it, abilities);
+    const pick = options.find((a) => a.id === chosen[it.id]) ?? [...options].filter((a) => !a.ult).sort((x, y) => (y.props.AbilityCooldown?.v ?? 0) - (x.props.AbilityCooldown?.v ?? 0))[0];
+    if (pick) out[it.id] = pick.id;
+  }
+  return out;
+}
+
+function applyImbues(abilities: OwnedAbility[], items: Item[], imbues: Record<number, number>): OwnedAbility[] {
+  return abilities.map((o) => {
+    const mine = items.filter((it) => imbues[it.id] === o.ability.id);
+    if (!mine.length) return o;
+    const b: ImbueBonus = { items: mine.map((i) => ({ id: i.id, name: i.name, image: i.image })), cdr: [], durationBonus: 0, spiritPower: 0, charges: 0, chargesNonCharge: 0 };
+    for (const it of mine)
+      for (const [name, pr] of Object.entries(it.props)) {
+        if (!pr.i || pr.c) continue;
+        if (name === "BonusAbilityCharges") b.charges += pr.v;
+        else if (name === "BonusAbilityChargesNonCharge") b.chargesNonCharge += pr.v;
+        else if (pr.p === "MODIFIER_VALUE_COOLDOWN_REDUCTION_PERCENTAGE") b.cdr.push(pr.v / 100);
+        else if (pr.p === "MODIFIER_VALUE_BONUS_ABILITY_DURATION_PERCENTAGE") b.durationBonus += pr.v / 100;
+        else if (pr.p === "MODIFIER_VALUE_TECH_POWER") b.spiritPower += pr.v;
+      }
+    return { ...o, imbued: b };
+  });
 }

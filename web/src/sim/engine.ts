@@ -45,24 +45,39 @@ export interface SimParams {
   groupPressure: number;
   /** each extra pursuer makes running harder: fleeDamage x (1 + chase * (enemies - 1)) */
   chase: number;
+  /** how much of a getaway a pursuer's dash / grapple / teleport undoes, relative to its escape value */
+  pursuit: number;
+  /** chance a fighter commits to the fight at even numbers; the rest only poke and back off early */
+  commitBase: number;
+  /** extra commit chance per unit of numbers advantage ((allies - enemies) / everyone) */
+  commitAdv: number;
+  /** pokers back off once their effective HP drops below this */
+  pokeHp: number;
+  /** chance attackers switch onto an enemy below 35% HP when picking targets */
+  focusLow: number;
+  /** real chance that someone who gets low in this situation lives ("1v2", "2v3", "6v6", "default"), per rank band.
+   *  Used as the base odds that an escape attempt works. */
+  escapeOdds?: Record<string, number>;
+  /** escape odds rise with the runner's HP: logit + hpLogit * (hp fraction - 0.2) */
+  hpLogit: number;
+  /** each point of ready escape tools (runner) / gap-closers (pursuers) moves the logit by this */
+  toolLogit: number;
+  /** multiplier on all hero damage: stands in for damage the model doesn't have yet
+   *  (melee, abilities read as utility, weapon quirks), fitted to real time-to-death */
+  damageScale: number;
 }
 
-export const DEFAULT_PARAMS: SimParams = { fleeHp: 0.35, fleeChance: 0.7, fleeTime: 2.5, fleeDamage: 0.5, dotUptime: 0.75, teamRetreat: 0, outnumberedFear: 0, groupPressure: 0, chase: 0 };
+export const DEFAULT_PARAMS: SimParams = { fleeHp: 0.35, fleeChance: 0.7, fleeTime: 2.5, fleeDamage: 0.5, dotUptime: 0.75, teamRetreat: 0, outnumberedFear: 0, groupPressure: 0, chase: 0, pursuit: 0.5,
+  commitBase: 1, commitAdv: 0, pokeHp: 0.6, focusLow: 0.8, damageScale: 1, hpLogit: 4, toolLogit: 1,
+};
 
-/** escape-related item class names: each makes getting away faster */
+/** passive mobility items: each makes running away a bit faster (active ones are cast, see ESCAPE_TOOLS) */
 const MOBILITY_ITEMS: Record<string, number> = {
-  upgrade_fleetfoot_boots: 0.85,
-  upgrade_warp_stone: 0.75,
-  upgrade_rocket_booster: 0.8, // Majestic Leap
-  upgrade_magic_carpet: 0.8,
-  upgrade_cloaking_device_active: 0.8, // Shadow Weave
   upgrade_veil_walker: 0.9,
   upgrade_sprint_booster: 0.95,
   upgrade_superior_stamina: 0.9,
   upgrade_improved_stamina: 0.95,
   upgrade_cardio_calibrator: 0.95, // Enduring Speed
-  upgrade_unstoppable: 0.85,
-  upgrade_reduce_debuff_duration: 0.9, // Dispel Magic
 };
 
 export interface FighterSpec {
@@ -163,6 +178,12 @@ class Fighter {
   berserkerDamage = 0;
   fleeing = false;
   fleeProgress = 0;
+  /** all-in for this fight (otherwise a poke: backs off at pokeHp) */
+  committed = true;
+  /** tried to run and got caught: fights to the end */
+  caught = false;
+  /** enemies already considered for a burst switch when they got low */
+  lowSeen = new Set<Fighter>();
   /** multiplier on params.fleeTime from hero mobility and items */
   fleeMult: number;
   nextFleeCheck = 0;
@@ -182,7 +203,9 @@ class Fighter {
     this.ammo = this.clip;
     this.actions = spec.kit.actions.map((a) => ({ a, charges: Array(a.charges).fill(0) }));
     this.firstActionAt = rng.range(0.2, 1.5);
-    let mob = spec.mobility ?? 1;
+    // real-data hero mobility already includes their escape abilities, which are now cast
+    // explicitly; keep only half of it (in log terms) so they aren't counted twice
+    let mob = Math.sqrt(spec.mobility ?? 1);
     for (const it of spec.kit.loadout.items) mob /= MOBILITY_ITEMS[it.className] ?? 1;
     this.fleeMult = 1 / Math.max(0.3, mob);
     this.nextShot = rng.range(0, 0.4);
@@ -256,12 +279,18 @@ class Fighter {
 
 export function simulateFight(specs: FighterSpec[], opts: FightOptions, rng: Rng): FightResult {
   const fighters = specs.map((s) => new Fighter(s, rng));
+  const P0 = opts.params ?? DEFAULT_PARAMS;
+  for (const f of fighters) {
+    const mine = fighters.filter((o) => o.spec.team === f.spec.team).length;
+    const adv = (mine - (fighters.length - mine)) / fighters.length;
+    f.committed = rng.chance(Math.min(1, Math.max(0.02, (P0.commitBase ?? 1) + (P0.commitAdv ?? 0) * adv)));
+  }
   const distance = rng.range(opts.distance[0], opts.distance[1]);
   const events: { t: number; fn: () => void }[] = [];
   let t = 0;
 
   const P = opts.params ?? DEFAULT_PARAMS;
-  const groupMult = 1 / (1 + (P.groupPressure ?? 0) * Math.log2(Math.max(2, fighters.length) / 2));
+  const groupMult = (P.damageScale ?? 1) / (1 + (P.groupPressure ?? 0) * Math.log2(Math.max(2, fighters.length) / 2));
   const enemiesOf = (f: Fighter) => fighters.filter((o) => o.inFight && o.spec.team !== f.spec.team);
 
   function heal(f: Fighter, amount: number) {
@@ -284,6 +313,7 @@ export function simulateFight(specs: FighterSpec[], opts: FightOptions, rng: Rng
       return;
     }
     victim.alive = false;
+    victim.res.wentLow = true; // dying counts as having been low, however fast it happened
     victim.hp = 0;
     victim.deathTime = t;
     killer.res.kills++;
@@ -512,11 +542,27 @@ export function simulateFight(specs: FighterSpec[], opts: FightOptions, rng: Rng
       for (const s of f.actions) if (s.a.kind === "ability") s.charges = s.charges.map(() => t);
       return;
     }
+    if (a.imbueTarget) {
+      const s = f.actions.find((x) => x.a.key === a.imbueTarget);
+      if (s) s.charges = s.charges.map(() => t);
+      return;
+    }
     // self effects
     if (a.heal) heal(f, a.heal);
     if (a.hot) f.hots.push({ v: a.hot.hps, until: t + a.hot.duration });
     if (a.barrier) addBarrier(f, a.barrier.amount, a.barrier.duration);
     if (a.buff) f.buffs.push({ v: a.buff, until: t + a.buff.duration });
+    // dashes / teleports / invisibility while running cover part of the getaway
+    if (a.escape && f.fleeing) {
+      f.fleeProgress += a.escape * P.fleeTime * f.fleeMult;
+      return;
+    }
+    // ...and when chasing, close the gap on a runner (undo part of their getaway)
+    if (a.escape && f.target?.fleeing) {
+      const runner = f.target;
+      runner.fleeProgress = Math.max(0, runner.fleeProgress - a.escape * (P.pursuit ?? 0) * P.fleeTime * runner.fleeMult);
+      if (a.trigger !== "offensive") return;
+    }
     if (a.trigger !== "offensive") return;
 
     const primary = f.target && f.target.alive ? f.target : enemiesOf(f)[0];
@@ -556,7 +602,7 @@ export function simulateFight(specs: FighterSpec[], opts: FightOptions, rng: Rng
       }
       return;
     }
-    if (t < f.nextFleeCheck) return;
+    if (f.caught || t < f.nextFleeCheck) return;
     f.nextFleeCheck = t + 1;
     const enemies = enemiesOf(f);
     if (!enemies.length) return;
@@ -568,22 +614,54 @@ export function simulateFight(specs: FighterSpec[], opts: FightOptions, rng: Rng
     };
     const enemyTeam = f.spec.team === 0 ? 1 : 0;
     const losing = P.teamRetreat > 0 && left(f.spec.team) < P.teamRetreat * left(enemyTeam);
-    const threshold = Math.min(0.9, P.fleeHp * (enemies.length / allies.length) ** (P.outnumberedFear ?? 0));
+    let threshold = Math.min(0.9, P.fleeHp * (enemies.length / allies.length) ** (P.outnumberedFear ?? 0));
+    // pokers leave while still healthy (and always do once they've decided to)
+    if (!f.committed) threshold = Math.max(threshold, P.pokeHp ?? 0);
     if (f.ehpFrac() >= threshold && !losing) return;
     // finishing a weaker lone target is worth staying for
     const weakest = enemies.reduce((a, b) => (b.ehpFrac() < a.ehpFrac() ? b : a));
     if (enemies.length === 1 && weakest.ehpFrac() < f.ehpFrac() * 0.6) return;
-    if (rng.chance(P.fleeChance)) {
-      f.fleeing = true;
+    if (!f.committed || rng.chance(P.fleeChance)) {
       f.busyUntil = 0;
+      if (rng.chance(escapeChance(f, allies, enemies))) f.fleeing = true;
+      else f.caught = true; // cut off: no second try, fight it out
     }
+  }
+
+  /**
+   * Will this getaway work? Base odds are what really happens to players who get low in this
+   * situation and rank band; the runner's HP, mobility, ready escape tools and slows, and the
+   * pursuers' ready gap-closers move it from there (relative to an average loadout).
+   */
+  function escapeChance(f: Fighter, allies: Fighter[], enemies: Fighter[]) {
+    const key = allies.length >= 4 || enemies.length >= 4 ? "6v6" : `${allies.length}v${enemies.length}`;
+    const p0 = Math.min(0.97, Math.max(0.03, P.escapeOdds?.[key] ?? P.escapeOdds?.default ?? 0.35));
+    const ready = (o: Fighter) => o.actions.filter((s) => s.a.escape && Math.min(...s.charges) <= t && t >= o.silenceUntil);
+    const tools = Math.min(1.5, ready(f).reduce((s, x) => s + (x.a.escape ?? 0), 0));
+    const chasers = enemies.reduce((s, e) => s + Math.max(0, ...ready(e).map((x) => x.a.escape ?? 0)), 0);
+    const AVG_TOOLS = 0.3; // a typical loadout has about this much getaway ready
+    let logit = Math.log(p0 / (1 - p0));
+    logit += (P.hpLogit ?? 4) * (f.ehpFrac() - 0.2);
+    logit += (P.toolLogit ?? 1) * (tools - AVG_TOOLS);
+    logit -= (P.toolLogit ?? 1) * (P.pursuit ?? 0) * (chasers - AVG_TOOLS * enemies.length);
+    logit += Math.log(1 / f.fleeMult); // hero mobility + passive mobility items
+    logit -= 2 * Math.min(0.6, f.debuffSum("slow"));
+    return 1 / (1 + Math.exp(-logit));
   }
 
   function chooseTarget(f: Fighter) {
     const enemies = enemiesOf(f);
     if (!enemies.length) return null;
-    if (f.target?.alive && t < f.retargetAt) return f.target;
+    const low = enemies.filter((e) => e.hp / e.maxHp < 0.35);
+    // keep the current target for a while, unless someone else just got low
+    // re-think once per newly-low enemy, not every tick
+    const fresh = low.filter((e) => e !== f.target && !f.lowSeen.has(e));
+    for (const e of fresh) f.lowSeen.add(e);
+    const lowElsewhere = fresh.length > 0;
+    if (f.target?.inFight && t < f.retargetAt && !lowElsewhere) return f.target;
     f.retargetAt = t + rng.range(1, 2.5);
+    // burst: jump on anyone who's low
+    if (low.length && rng.chance(P.focusLow ?? 0)) return low.reduce((a, b) => (b.hp < a.hp ? b : a));
     // mostly focus the weakest; sometimes just whoever is closest (random)
     if (rng.chance(0.65)) return enemies.reduce((a, b) => (b.ehpFrac() * b.maxHp < a.ehpFrac() * a.maxHp ? b : a));
     return rng.pick(enemies);
@@ -591,21 +669,46 @@ export function simulateFight(specs: FighterSpec[], opts: FightOptions, rng: Rng
 
   function useActions(f: Fighter) {
     if (t < f.firstActionAt || t < f.busyUntil) return;
-    if (!rng.chance(DT / Math.max(DT, f.spec.skill.reaction))) return;
+    // burst: abilities come out much faster on a stunned or low target
+    const opening = !!f.target && (t < f.target.stunUntil || f.target.hp / f.target.maxHp < 0.35);
+    const reaction = f.spec.skill.reaction * (opening ? 0.3 : 1);
+    if (!rng.chance(DT / Math.max(DT, reaction))) return;
     const silenced = t < f.silenceUntil;
     const hpFrac = f.ehpFrac();
     let best: ActionState | null = null;
     let bestScore = -1;
+    const onCd = (s: ActionState) => Math.min(...s.charges) > t;
+    // while running: is there an escape tool ready, or one a reset would bring back?
+    const escapeReady = f.fleeing && f.actions.some((s) => s.a.escape && !onCd(s));
+    const escapeOnCd = f.fleeing && f.actions.some((s) => s.a.escape && s.a.kind === "ability" && onCd(s));
+    // chasing: my target is running and I'm not
+    const chasing = !f.fleeing && !!f.target?.fleeing;
+    const chaseReady = chasing && f.actions.some((s) => s.a.escape && !onCd(s));
+    const chaseOnCd = chasing && f.actions.some((s) => s.a.escape && s.a.kind === "ability" && onCd(s));
     for (const st of f.actions) {
       if (silenced) continue;
-      if (Math.min(...st.charges) > t) continue;
+      if (onCd(st)) continue;
       const a = st.a;
+      if (a.trigger === "escape" && !f.fleeing && !chasing) continue;
       if (a.trigger === "defensive" && hpFrac > 0.5) continue;
-      if (a.trigger === "offensive" && (!f.target || f.fleeing)) continue;
-      if (a.special === "upgrade_ability_refresher" && !f.actions.some((s) => s.a.ult && Math.min(...s.charges) > t)) continue;
+      if (a.trigger === "offensive" && (!f.target || (f.fleeing && !a.escape))) continue;
+      if (a.special === "upgrade_ability_refresher") {
+        // Refresher: get the ult back to fight with, or a used escape back to run with
+        const forUlt = !f.fleeing && !chasing && f.actions.some((s) => s.a.ult && onCd(s));
+        if (!forUlt && !(escapeOnCd && !escapeReady) && !(chaseOnCd && !chaseReady)) continue;
+      }
+      if (a.imbueTarget) {
+        // Echo Shard only once its ability is fully on cooldown (and, while running, only if that's an escape)
+        const target = f.actions.find((s) => s.a.key === a.imbueTarget);
+        if (!target || !onCd(target) || ((f.fleeing || chasing) && !target.a.escape && !target.a.stun)) continue;
+      }
       // keep ults for when they count (enemy not nearly full, or several enemies)
-      if (a.ult && f.target && f.target.ehpFrac() > 0.9 && enemiesOf(f).length < 2 && rng.chance(0.5)) continue;
-      const score = (a.trigger === "defensive" ? 3 : 0) + (a.stun ? 2 : 0) + (a.ult ? 1 : 0) + rng.next();
+      if (!f.fleeing && a.ult && f.target && f.target.ehpFrac() > 0.9 && enemiesOf(f).length < 2 && rng.chance(0.5)) continue;
+      const score = f.fleeing
+        ? (a.escape ?? 0) * 5 + (a.buff?.immune ? 4 : 0) + (a.trigger === "defensive" ? 2 : 0) + (a.imbueTarget || a.special === "upgrade_ability_refresher" ? 1 : 0) + rng.next()
+        : chasing
+          ? (a.stun ? 4 : 0) + (a.escape ?? 0) * 4 + (a.debuff?.slow ? 2 : 0) + (a.imbueTarget || a.special === "upgrade_ability_refresher" ? 1 : 0) + rng.next()
+          : (a.trigger === "defensive" ? 3 : 0) + (a.stun ? 2 : 0) + (a.ult ? 1 : 0) + rng.next();
       if (!best || score > bestScore) {
         best = st;
         bestScore = score;

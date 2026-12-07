@@ -10,6 +10,8 @@ export interface Prop {
   p?: string;
   /** 1 when only conditionally applied (active, proc, below X% health, ...) */
   c?: 1;
+  /** 1 when it only affects the imbued ability (imbue items) */
+  i?: 1;
 }
 export type Props = Record<string, Prop>;
 
@@ -93,6 +95,14 @@ export interface Ability {
 
 export type Slot = "weapon" | "vitality" | "spirit";
 
+/** One block of the in-game item tooltip. `text` marks highlights as **bold** and breaks as \n. */
+export interface TipSection {
+  type: "innate" | "passive" | "active" | string;
+  stats: { label: string; value: string; big?: 1 }[];
+  text?: string;
+  cooldown?: number;
+}
+
 export interface Item {
   id: number;
   className: string;
@@ -105,6 +115,12 @@ export interface Item {
   components: number[];
   props: Props;
   desc: string;
+  /** Street Brawl-only item (not buyable in normal matches) */
+  brawl?: boolean;
+  /** imbues into one ability: any, or non-ultimate only */
+  imbue?: "any" | "non_ult";
+  /** tooltip as shown in game (older snapshots: missing) */
+  tip?: TipSection[];
 }
 
 export interface AbilityOrderStep {
@@ -125,6 +141,8 @@ export interface CommunityBuild {
   heroId: number;
   items: number[];
   categories?: BuildCategory[];
+  /** imbue item id -> ability id */
+  imbues?: Record<number, number>;
   abilityOrder: AbilityOrderStep[];
 }
 
@@ -145,5 +163,12 @@ export interface Build {
   /** named sections as in the in-game build editor ("Laning", "Mid game"...) */
   categories?: BuildCategory[];
   abilityOrder?: AbilityOrderStep[];
+  /** imbue item id -> ability it's imbued into (default: see resolveImbues) */
+  imbues?: Record<number, number>;
   sourceBuildId?: number;
+}
+
+/** Street Brawl-only items: the tier-5 (9999-soul) set, with art under /items/brawl/ */
+export function isBrawlItem(it: Pick<Item, "brawl" | "image" | "tier">): boolean {
+  return !!it.brawl || (it.image ?? "").includes("/items/brawl/");
 }

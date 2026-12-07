@@ -56,9 +56,16 @@ Add `?run` to the URL to simulate on load (`?b=<id>` = shared build, `#build=...
 ## Model limits
 
 No real movement, cover, melee/parry, minions or objectives; one engagement
-distance per fight. Disengaging is abstract (run for N seconds while taking
-reduced damage; stuns/slows hold you), tuned to real escape rates. Hero abilities are read generically from tooltip numbers (damage,
-DPS x duration, stuns, heals, barriers, buffs, debuffs), so hero-specific
-mechanics (Haze's Fixation is special-cased) can be missing; the UI shows
-"abilities as simulated" so gaps are visible. Best for comparing builds, not
-predicting matches.
+distance per fight. Fighters either commit or poke (back off early); when one
+runs, whether the getaway works starts from the real escape rate for that
+situation and rank band, adjusted by HP, hero mobility, ready escape tools
+(Refresher / Echo Shard can bring them back), slows and the pursuers' gap
+closers. A fitted damage scale stands in for damage the model lacks (melee,
+utility-read abilities). Hero abilities are read generically from tooltip
+numbers plus a hand-picked escape-tool list, so single heroes can be off (e.g.
+Ivy duels better here than in real matches); the UI shows real per-hero
+numbers next to simulated ones. Best for comparing builds, not predicting
+matches.
+
+`pnpm what-if <hero> <souls> '<item>' ...` compares a hero's popular build with
+and without items over the same fights.
