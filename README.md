@@ -1,0 +1,64 @@
+# Deadlock Build Simulator
+
+Build (or import) a Deadlock build and simulate it in duels, outnumbered fights,
+skirmishes and 6v6 teamfights against random heroes on their popular community
+builds. Reports win / survive / kill rates, stall time, damage and best/worst
+duel matchups, optionally compared against the hero's most popular build.
+
+SolidJS + Vite (static build) served by PocketBase, which also stores shared
+builds. The simulation runs in a Web Worker in the browser.
+
+## Develop
+
+    cp .env.example .env                    # PB_PORT if 8090 is taken
+    docker compose up -d                    # vite :3000, pocketbase :${PB_PORT}
+    docker compose run --rm web-data        # refresh web/public/data/game.json from deadlock-api.com
+    docker compose run --rm web-build       # static build -> web/dist (served by pb)
+    docker compose run --rm web-build sh -c "pnpm smoke Haze 20000"   # engine sanity check in node
+
+### Real-match calibration
+
+    docker compose run --rm match-data                        # ~400 recent matches per rank band -> fights -> calibration.json
+    docker compose run --rm web-build sh -c "pnpm calibrate"  # fit sim behaviour per band -> calibration.json .sim
+
+`match-data` fetches each match's metadata (per-second positions and HP for all
+players, deaths, damage by source), groups contacts between enemies within
+30 m into fights, and records who died, who dropped below 35% HP and lived
+(escapes), wipes and time to death, per rank band, soul bracket and situation
+(1v1, 1v2, ... teamfight), plus per-hero escape rates, headshot rates and
+damage by ability. Extracts are cached in `web/.match-cache/`, so re-runs only
+fetch new matches (`--aggregate-only` rebuilds without the network).
+`calibrate` searches aim and the escape/retreat parameters so simulated
+outcomes match the real ones; bands can be fitted in parallel with
+`BANDS=low NO_MERGE=1`, then merged by a run with `BANDS=`.
+
+Add `?run` to the URL to simulate on load (`?b=<id>` = shared build, `#build=...` = self-contained link).
+
+## Deploy
+
+    cp compose.override.yml.example compose.override.yml   # Traefik labels, no --dev
+    docker compose run --rm web-build && docker compose up -d
+    # or: docker build -t dlb_sim . (PocketBase + baked static build; mount /app/pb/pb_data)
+
+## Layout
+
+| Path | What |
+|---|---|
+| `web/scripts/fetch-data.mjs` | Snapshot of heroes, abilities, shop items and 3 popular builds per hero |
+| `web/src/sim/loadout.ts` | Build + souls -> level, boons, owned items, ability ranks, stat sheet |
+| `web/src/sim/effects.ts` | Ability/item properties -> castable actions and passive procs (heuristics + per-item handlers) |
+| `web/src/sim/engine.ts` | Fixed-timestep fight simulation |
+| `web/src/sim/scenarios.ts` | Scenarios and the Monte Carlo runner |
+| `web/scripts/match-data.mjs`, `matchdata/` | Real-match ingest: fight extraction and aggregation |
+| `web/scripts/calibrate.ts` | Fits simulator parameters to real fights per rank band |
+| `pb/pb_migrations` | `builds` collection (public create/read, immutable) |
+
+## Model limits
+
+No real movement, cover, melee/parry, minions or objectives; one engagement
+distance per fight. Disengaging is abstract (run for N seconds while taking
+reduced damage; stuns/slows hold you), tuned to real escape rates. Hero abilities are read generically from tooltip numbers (damage,
+DPS x duration, stuns, heals, barriers, buffs, debuffs), so hero-specific
+mechanics (Haze's Fixation is special-cased) can be missing; the UI shows
+"abilities as simulated" so gaps are visible. Best for comparing builds, not
+predicting matches.

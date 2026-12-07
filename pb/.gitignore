@@ -1,0 +1,12 @@
+/.cache
+/.config
+/pocketbase
+/*.zip
+/pb_data
+/tmp
+/pocketbase.exe
+# wget runs with HOME=/app/pb in the dev container
+/.wget-hsts
+# populated by `pnpm build` in web/ (dev) or baked into the image (prod)
+/pb_public/*
+!/pb_public/.gitkeep

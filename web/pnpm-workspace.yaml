@@ -1,0 +1,2 @@
+# pnpm settings for the template. No dependency needs install scripts today;
+# if one does, allow it here with onlyBuiltDependencies.

@@ -1,0 +1,24 @@
+# dependencies
+/node_modules
+# project-local pnpm store, see .npmrc
+/.pnpm-store
+
+# build output (dist = static site, .ssr = temporary server bundle for prerendering)
+/dist
+/.ssr
+
+# compose sets HOME=/app/web for the dev container, so pnpm's store and
+# caches land here
+/.local
+/.cache
+/.npm
+/.config
+
+.DS_Store
+*.tsbuildinfo
+npm-debug.log*
+.pnpm-debug.log*
+.env*
+
+# real-match fight extracts (scripts/match-data.mjs)
+/.match-cache

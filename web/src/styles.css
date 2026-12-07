@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0e1015;
+  --color-panel: #14161c;
+  --color-panel-2: #1b1e26;
+  --color-line: #2a2e39;
+  --color-ink: #e9e6df;
+  --color-muted: #9a978f;
+  --color-accent: #e3b85c;
+  --color-weapon: #e0873a;
+  --color-vitality: #5fae49;
+  --color-spirit: #a874e6;
+  /* chart roles, validated against the panel surface (#14161c) */
+  --color-win: #338ced;
+  --color-loss: #eb6263;
+  --color-draw: #3a3f4b;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  color-scheme: dark;
+}
+body {
+  font-family: var(--font-sans);
+}
+@layer components {
+  .panel {
+    @apply rounded-lg border border-line bg-panel;
+  }
+  .btn {
+    @apply inline-flex items-center gap-1.5 rounded-md border border-line bg-panel-2 px-3 py-1.5 text-sm text-ink transition hover:border-accent/60 hover:bg-[#232733] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply border-accent/70 bg-accent text-black hover:bg-[#f0c870];
+  }
+  .input {
+    @apply rounded-md border border-line bg-panel-2 px-2.5 py-1.5 text-sm text-ink outline-none placeholder:text-muted focus:border-accent/70;
+  }
+  .label {
+    @apply text-xs font-medium tracking-wide text-muted uppercase;
+  }
+}
+
+.slot-weapon { --slot: var(--color-weapon); }
+.slot-vitality { --slot: var(--color-vitality); }
+.slot-spirit { --slot: var(--color-spirit); }

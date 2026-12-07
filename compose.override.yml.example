@@ -1,0 +1,23 @@
+# Server-side override: PocketBase (serving the static build) behind Traefik.
+# Copy to compose.override.yml (gitignored), `docker compose run --rm web-build`,
+# then `docker compose up -d`.
+services:
+  pb:
+    # no --dev (it logs every SQL statement)
+    command: "/app/pb/pocketbase serve --automigrate=false --http 0.0.0.0:8090 --publicDir /app/web/dist"
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.rule=Host(`${HTTP_HOSTNAME}`)
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.service=${COMPOSE_PROJECT_NAME}
+      - traefik.http.services.${COMPOSE_PROJECT_NAME}.loadbalancer.server.port=8090
+      - traefik.docker.network=traefik_default
+    networks:
+      - traefik_default
+      - default
+  web:
+    profiles: [disabled]
+
+networks:
+  traefik_default:
+    external: true

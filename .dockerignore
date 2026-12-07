@@ -1,0 +1,14 @@
+.git/
+.env
+compose.override.yml
+pb/pb_data/
+pb/pocketbase
+pb/pb_public/
+web/node_modules/
+web/.pnpm-store/
+web/dist/
+web/.local/
+web/.cache/
+web/.npm/
+web/.config/
+web/.match-cache/

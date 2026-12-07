@@ -1,0 +1,33 @@
+{
+  "name": "dlb-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "data": "node scripts/fetch-data.mjs",
+    "smoke": "tsx scripts/sim-smoke.ts",
+    "calibrate": "tsx scripts/calibrate.ts",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "pocketbase": "^0.29.0",
+    "solid-js": "1.9.20"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9",
+    "@tailwindcss/vite": "^4",
+    "@types/node": "^22",
+    "eslint": "^9",
+    "eslint-plugin-solid": "^0.20",
+    "globals": "^16",
+    "tailwindcss": "^4",
+    "tsx": "^4",
+    "typescript": "^5",
+    "typescript-eslint": "^8",
+    "vite": "^8",
+    "vite-plugin-solid": "^2.11"
+  },
+  "packageManager": "pnpm@10.28.2"
+}

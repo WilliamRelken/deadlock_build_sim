@@ -1,0 +1,59 @@
+# Local development
+#   docker compose up -d                   # vite dev server on :3000 + pocketbase on :8090
+#   docker compose run --rm web-build      # static build -> web/dist (served by pb on :8090)
+#   docker compose run --rm web-data       # refresh web/public/data/game.json from deadlock-api.com
+#   docker compose run --rm match-data     # sample real matches -> web/public/data/calibration.json
+services:
+  web:
+    build: { context: ., target: web-dev }
+    user: ${UID:-1000}:${GID:-1000}
+    command: sh -c "pnpm install && pnpm dev"
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    working_dir: /app/web
+    environment:
+      - HOME=/app/web
+      - CI=true
+      # Dev only, inlined at build time. Production is same-origin (pb serves the build).
+      - VITE_PB_URL=http://localhost:${PB_PORT:-8090}
+    volumes: ["./web:/app/web"]
+
+  pb:
+    build: { context: ., target: dev }
+    entrypoint: /app/pb/entrypoint.sh
+    command: "/app/pb/pocketbase serve --automigrate=false --dev --http 0.0.0.0:8090 --publicDir /app/web/dist"
+    user: ${UID:-1000}:${GID:-1000}
+    ports: ["127.0.0.1:${PB_PORT:-8090}:8090"]
+    working_dir: /app/pb
+    environment: [PB_VERSION=0.40.1, PB_ARCH=linux_amd64, HOME=/app/pb]
+    volumes: ["./pb:/app/pb", "./web:/app/web"]
+
+  web-build:
+    profiles: [build]
+    build: { context: ., target: web-dev }
+    user: ${UID:-1000}:${GID:-1000}
+    command: sh -c "pnpm install && pnpm build"
+    working_dir: /app/web
+    environment: [HOME=/app/web, CI=true]
+    volumes: ["./web:/app/web"]
+
+  web-data:
+    # Snapshot heroes / items / popular community builds into web/public/data/game.json
+    profiles: [build]
+    build: { context: ., target: web-dev }
+    user: ${UID:-1000}:${GID:-1000}
+    command: node scripts/fetch-data.mjs
+    working_dir: /app/web
+    environment: [HOME=/app/web]
+    volumes: ["./web:/app/web"]
+
+  match-data:
+    # Real fight outcomes from recent matches -> web/public/data/calibration.json
+    # (extracts cached in web/.match-cache). Extra args are passed through, e.g.
+    #   docker compose run --rm match-data --per-band 1000 --days 14
+    profiles: [build]
+    build: { context: ., target: web-dev }
+    user: ${UID:-1000}:${GID:-1000}
+    entrypoint: ["node", "scripts/match-data.mjs"]
+    working_dir: /app/web
+    environment: [HOME=/app/web]
+    volumes: ["./web:/app/web"]
