@@ -52,6 +52,19 @@ export interface RunConfig {
   randomYou?: boolean;
   /** "Custom" mode: your exact items / ability ranks instead of buying the build in order */
   overrides?: LoadoutOverrides;
+  /**
+   * Match review: allies and enemies come from a real match (their exact loadouts at that moment)
+   * instead of random heroes on community builds. Each fight samples as many as the scenario needs.
+   */
+  lineup?: { allies: LineupFighter[]; enemies: LineupFighter[] };
+}
+
+export interface LineupFighter {
+  /** unique per player + moment, for the kit cache */
+  key: string;
+  build: Build;
+  souls: number;
+  overrides?: LoadoutOverrides;
 }
 
 export interface Matchup {
@@ -154,13 +167,20 @@ export class Simulator {
       blueHeroes.add(yourBuild.heroId);
       const you = userKit ?? this.kit(yourBuild, cfg.souls, `b${yourBuild.sourceBuildId}`);
       const specs: FighterSpec[] = [{ kit: you, team: 0, skill: cfg.skill, label: "you", focus: true, mobility: mob(yourBuild.heroId) }];
-      for (let a = 0; a < sc.allies; a++) {
-        const b = this.randomOpponent(frng, blueHeroes);
-        specs.push({ kit: this.kit(b, cfg.souls, `b${b.sourceBuildId}`), team: 0, skill: cfg.othersSkill, label: `ally${a}`, mobility: mob(b.heroId) });
-      }
-      for (let e = 0; e < sc.enemies; e++) {
-        const b = this.randomOpponent(frng, redHeroes);
-        specs.push({ kit: this.kit(b, cfg.souls * cfg.enemySoulRatio, `b${b.sourceBuildId}`), team: 1, skill: cfg.othersSkill, label: `enemy${e}`, mobility: mob(b.heroId) });
+      if (cfg.lineup) {
+        const add = (f: LineupFighter, team: 0 | 1, label: string) =>
+          specs.push({ kit: this.kit(f.build, f.souls, f.key, f.overrides), team, skill: cfg.othersSkill, label, mobility: mob(f.build.heroId) });
+        sample(frng, cfg.lineup.allies, sc.allies).forEach((f, a) => add(f, 0, `ally${a}`));
+        sample(frng, cfg.lineup.enemies, sc.enemies).forEach((f, e) => add(f, 1, `enemy${e}`));
+      } else {
+        for (let a = 0; a < sc.allies; a++) {
+          const b = this.randomOpponent(frng, blueHeroes);
+          specs.push({ kit: this.kit(b, cfg.souls, `b${b.sourceBuildId}`), team: 0, skill: cfg.othersSkill, label: `ally${a}`, mobility: mob(b.heroId) });
+        }
+        for (let e = 0; e < sc.enemies; e++) {
+          const b = this.randomOpponent(frng, redHeroes);
+          specs.push({ kit: this.kit(b, cfg.souls * cfg.enemySoulRatio, `b${b.sourceBuildId}`), team: 1, skill: cfg.othersSkill, label: `enemy${e}`, mobility: mob(b.heroId) });
+        }
       }
       const r: FightResult = simulateFight(specs, { distance: sc.distance, maxTime: sc.maxTime, aoeSpread: sc.aoeSpread, params: cfg.params ?? DEFAULT_PARAMS }, frng);
       const me = r.fighters[0];
@@ -241,6 +261,14 @@ export class Simulator {
     const compare = cfg.compare ? scenarios.map((s) => this.runScenario(s, cfg, cfg.compare!, tick)) : undefined;
     return { config: cfg, results, compare, elapsedMs: performance.now() - start };
   }
+}
+
+/** n distinct random members (all of them if there aren't enough) */
+function sample<T>(rng: Rng, xs: T[], n: number): T[] {
+  const pool = [...xs];
+  const out: T[] = [];
+  while (out.length < n && pool.length) out.push(pool.splice(Math.floor(rng.next() * pool.length), 1)[0]);
+  return out;
 }
 
 function hash(s: string) {

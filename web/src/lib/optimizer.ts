@@ -7,7 +7,7 @@ import { isBrawlItem } from "@/data/types";
 import type { SimParams, Skill } from "@/sim/engine";
 import { MAX_ITEM_SLOTS, ownedItems } from "@/sim/loadout";
 import { OBJECTIVES, type ObjectiveId } from "@/sim/objectives";
-import type { RunConfig } from "@/sim/scenarios";
+import type { LineupFighter, RunConfig } from "@/sim/scenarios";
 import SimWorker from "@/sim/worker.ts?worker";
 
 // ---------------------------------------------------------------------------
@@ -43,7 +43,7 @@ export function realItems(stats: ItemStatsFile | null, band: string, heroId: num
 // ---------------------------------------------------------------------------
 // worker pool
 
-interface Scores {
+export interface Scores {
   values: number[];
   weights: number[];
 }
@@ -117,6 +117,9 @@ export interface OptimizerInput {
   othersSkill: Skill;
   params?: SimParams;
   mobility?: Record<string, number>;
+  /** match review: fixed ability ranks, and real allies/enemies instead of random ones */
+  ranks?: Record<number, number>;
+  lineup?: { allies: LineupFighter[]; enemies: LineupFighter[] };
   onProgress?: (done: number, total: number, note: string) => void;
 }
 
@@ -129,7 +132,7 @@ interface Ctx {
 }
 
 /** paired mean difference (b - a) and its standard error */
-function paired(a: Scores, b: Scores) {
+export function paired(a: Scores, b: Scores) {
   let sw = 0;
   let sd = 0;
   for (let i = 0; i < a.values.length; i++) {
@@ -165,7 +168,8 @@ function config(ctx: Ctx, owned: number[], souls: number, seed: number, fights =
     othersSkill: i.othersSkill,
     params: i.params,
     mobility: i.mobility,
-    overrides: { owned },
+    overrides: { owned, ranks: i.ranks },
+    lineup: i.lineup,
   };
 }
 

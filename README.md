@@ -51,6 +51,7 @@ Add `?run` to the URL to simulate on load (`?b=<id>` = shared build, `#build=...
 | `web/src/sim/scenarios.ts` | Scenarios and the Monte Carlo runner |
 | `web/scripts/match-data.mjs`, `matchdata/` | Real-match ingest: fight extraction and aggregation |
 | `web/scripts/calibrate.ts` | Fits simulator parameters to real fights per rank band |
+| `web/src/lib/match.ts`, `review.ts` | Match review: match parsing (loadouts over time, damage by type, deaths) and per-player analysis |
 | `pb/pb_migrations` | `builds` collection (public create/read, immutable) |
 
 ## Build optimizer
@@ -71,6 +72,23 @@ construction (they're optimized against it); trust picks where the simulated
 and real columns agree.
 
 `docker compose run --rm web-data` refreshes item-stats.json with game.json.
+
+## Match review
+
+The "Match review" tab loads a match by id, or a player's recent matches
+(Steam name, profile URL or id), straight from deadlock-api.com in the
+browser. Each player's exact items, imbues and ability ranks are rebuilt at
+10/20/30 min and at the end, and simulated against that match's real enemy
+team (everyone's own loadout and souls at that moment), compared fight for
+fight with the typical loadout for their hero at the same souls and ability
+ranks. Alongside: real item win-rate deltas, souls left unspent (relative to
+the lobby; net worth is only sampled every few minutes, so per-death figures
+are estimates), damage taken by type against the resist they bought,
+anti-heal against healing-heavy teams, and how outnumbered each death was.
+The build score is relative to the lobby (simulation 50%, real item data 30%,
+unspent souls 20%). "Find better items" runs the optimizer at any checkpoint
+against the real enemy team; "Open in simulator" loads that exact loadout in
+Custom mode. Heroes missing from game.json are listed but not simulated.
 
 ## Model limits
 
