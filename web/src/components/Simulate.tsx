@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import { isBrawlItem } from "@/data/types";
 import { BAND_LABELS, bracketFor, type Band, type CalibrationCell } from "@/data/calibration";
 import type { Build } from "@/data/types";
+import { loadItemStats, typicalBuild } from "@/lib/itemStats";
 import { runSimulation } from "@/lib/simClient";
 import { SCENARIOS, situationOf, type ScenarioStats } from "@/sim/scenarios";
 import { fmt, popularBuild, state, type Aim } from "@/state";
@@ -17,12 +18,17 @@ function currentBuild(): Build {
 }
 
 /** popular build for comparison, unless the build being simulated *is* it */
-function comparison(): Build | undefined {
+async function comparison(): Promise<Build | undefined> {
   const d = state.data();
-  if (!d || !state.settings.compareWithPopular) return undefined;
+  if (!d || state.settings.compareWith === "none") return undefined;
   const pop = popularBuild(d, state.build.heroId);
-  if (!pop || (JSON.stringify(pop.items) === JSON.stringify(state.build.items) && state.sandbox.mode === "auto")) return undefined;
-  return pop;
+  let base: Build | null = pop;
+  if (state.settings.compareWith === "typical") {
+    const stats = await loadItemStats();
+    base = (stats && typicalBuild(d, stats, state.settings.band, state.build.heroId, pop ?? undefined)) || pop;
+  }
+  if (!base || (JSON.stringify(base.items) === JSON.stringify(state.build.items) && state.sandbox.mode === "auto")) return undefined;
+  return base;
 }
 
 export async function run() {
@@ -42,7 +48,7 @@ export async function run() {
         scenarios: [...state.settings.scenarios],
         skill: state.yourSkill(),
         othersSkill: state.bandSkill(),
-        compare: comparison(),
+        compare: await comparison(),
         params: state.calibration()?.sim?.[state.settings.band]?.params,
         mobility: state.calibration()?.sim?.[state.settings.band]?.mobility,
         overrides: state.overrides() ? JSON.parse(JSON.stringify(state.overrides())) : undefined,
@@ -130,9 +136,21 @@ export function SimControls() {
             <option value="1000">1000 (precise)</option>
           </select>
         </label>
-        <label class="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={state.settings.compareWithPopular} onChange={(e) => state.setSettings("compareWithPopular", e.currentTarget.checked)} />
-          Compare with the hero's most popular build
+        <label class="block">
+          <div class="label mb-1">Compare with</div>
+          <select
+            class="input py-1 text-xs"
+            value={state.settings.compareWith}
+            onChange={(e) => state.setSettings("compareWith", e.currentTarget.value as "typical" | "popular" | "none")}
+          >
+            <option value="typical" title="Items most real players on this hero buy, in the order they buy them">
+              Typical real loadout
+            </option>
+            <option value="popular" title="The hero's most favourited community build, bought in listed order">
+              Most popular community build
+            </option>
+            <option value="none">Nothing</option>
+          </select>
         </label>
         <button class="btn btn-primary ml-auto px-5 py-2 text-base font-semibold" onClick={run} disabled={!state.build.heroId || !state.settings.scenarios.length}>
           {state.progress() ? "Re-run" : "Simulate"}
@@ -414,7 +432,7 @@ export function Results() {
             <h2 class="text-lg font-semibold">Results</h2>
             <p class="text-xs text-muted">
               {res().config.iterations} fights per scenario at {fmt.souls(res().config.souls)} souls · {(res().elapsedMs / 1000).toFixed(1)}s
-              <Show when={res().compare}> · ▲▼ compare against the popular build "{res().config.compare!.name}"</Show>
+              <Show when={res().compare}> · ▲▼ compared with "{res().config.compare!.name}"</Show>
             </p>
           </div>
           <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">

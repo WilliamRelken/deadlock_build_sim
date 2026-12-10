@@ -4,6 +4,7 @@ import { BuildPanel } from "@/components/BuildPanel";
 import { Loadout } from "@/components/Loadout";
 import { ItemTooltip } from "@/components/ItemTooltip";
 import { Shop } from "@/components/Shop";
+import { Optimizer } from "@/components/Optimizer";
 import { Results, run, SimControls } from "@/components/Simulate";
 import { decodeBuild } from "@/data/import";
 import type { Build, GameData } from "@/data/types";
@@ -75,6 +76,7 @@ export default function App() {
         </div>
         <ItemTooltip />
         <SimControls />
+        <Optimizer />
         <Results />
         <footer class="pt-4 pb-8 text-xs leading-relaxed text-muted">
           A statistical model, not the game: fights are simulated from item and ability numbers (gun DPS, falloff, resists,

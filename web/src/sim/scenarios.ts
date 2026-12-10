@@ -3,6 +3,7 @@ import { isBrawlItem, type Build, type GameData, type Item } from "@/data/types"
 import { makeKit, type Kit } from "./effects";
 import { DEFAULT_PARAMS, DEFAULT_SKILL, simulateFight, type FighterSpec, type FightResult, type SimParams, type Skill } from "./engine";
 import { makeLoadout, type LoadoutOverrides } from "./loadout";
+import type { Objective } from "./objectives";
 import { Rng } from "./rng";
 
 export interface Scenario {
@@ -132,7 +133,7 @@ export class Simulator {
     return b;
   }
 
-  runScenario(sc: Scenario, cfg: RunConfig, build: Build, onFight?: () => void): ScenarioStats {
+  runScenario(sc: Scenario, cfg: RunConfig, build: Build, onFight?: () => void, onResult?: (r: FightResult) => void): ScenarioStats {
     const mob = (heroId: number) => cfg.mobility?.[heroId] ?? 1;
     // overrides apply to the build being tested, not to the comparison build
     const userKit = cfg.randomYou ? null : this.kit(build, cfg.souls, undefined, build === cfg.build ? cfg.overrides : undefined);
@@ -199,6 +200,7 @@ export class Simulator {
         matchups.set(id, m);
       }
       onFight?.();
+      onResult?.(r);
     }
     const n = Math.max(1, stats.fights);
     for (const k of ["kills", "assists", "bulletDamage", "spiritDamage", "damageTaken", "healing", "avgDuration"] as const) stats[k] /= n;
@@ -206,6 +208,24 @@ export class Simulator {
     stats.damageShare = shareSum / n;
     stats.matchups = [...matchups.values()].sort((a, b) => b.wins / b.fights - a.wins / a.fights);
     return stats;
+  }
+
+  /**
+   * Weighted per-fight scores of an objective for "you". The same seed gives the same opponents
+   * and the same random stream, so two builds can be compared fight by fight (paired).
+   */
+  scores(cfg: RunConfig, objective: Objective): { values: number[]; weights: number[] } {
+    const values: number[] = [];
+    const weights: number[] = [];
+    for (const sc of SCENARIOS) {
+      const w = objective.scenarios[sc.id];
+      if (!w) continue;
+      this.runScenario(sc, cfg, cfg.build, undefined, (r) => {
+        values.push(objective.score(r.fighters[0], r));
+        weights.push(w);
+      });
+    }
+    return { values, weights };
   }
 
   run(cfg: RunConfig, onProgress?: (done: number, total: number) => void): RunResult {

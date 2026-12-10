@@ -222,6 +222,26 @@ function imbueScope(i, out) {
   return out;
 }
 
+/**
+ * Stats that only appear in an item's "active" tooltip section apply while the active is running,
+ * even when the API doesn't flag them ConditionallyApplied (Vampiric Burst's 75% lifesteal, Fury
+ * Trance's 40% spirit resist...): flag them so the stat sheet doesn't count them as permanent.
+ */
+function activeScope(i, out) {
+  const sections = new Map();
+  for (const sec of i.tooltip_sections || [])
+    for (const a of sec.section_attributes || [])
+      for (const n of [...(a.properties || []), ...(a.important_properties || []), ...(a.elevated_properties || [])]) {
+        if (!sections.has(n)) sections.set(n, new Set());
+        sections.get(n).add(sec.section_type || "innate");
+      }
+  for (const [name, o] of Object.entries(out)) {
+    const where = sections.get(name);
+    if (where && where.size === 1 && where.has("active")) o.c = 1;
+  }
+  return out;
+}
+
 const items = itemsRaw
   .filter((i) => i.type === "upgrade" && i.shopable)
   .map((i) => ({
@@ -234,7 +254,7 @@ const items = itemsRaw
     cost: i.cost,
     active: !!i.is_active_item,
     components: (i.component_items || []).map((c) => byClass.get(c)?.id).filter(Boolean),
-    props: imbueScope(i, props(i.properties)),
+    props: imbueScope(i, activeScope(i, props(i.properties))),
     // Street Brawl-only items (the tier-5 set): art lives under /items/brawl/
     ...([i.shop_image, i.image].some((u) => (u || "").includes("/items/brawl/")) ? { brawl: true } : {}),
     ...(i.imbue ? { imbue: i.imbue === "imbue_active_non_ult" ? "non_ult" : "any" } : {}),

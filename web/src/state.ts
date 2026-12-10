@@ -44,7 +44,8 @@ export const state = createRoot(() => {
     iterations: 300,
     seed: 1,
     scenarios: SCENARIOS.map((s) => s.id),
-    compareWithPopular: true,
+    /** baseline for the ▲▼ comparison */
+    compareWith: "typical" as "typical" | "popular" | "none",
     band: "all" as Band,
     aim: "bracket" as Aim,
   });
@@ -113,6 +114,20 @@ export const state = createRoot(() => {
     dest.splice(index ?? dest.length, 0, id);
     setCategories(c);
   }
+  /** put `newId` where `oldId` is in the build (or add it), and keep Custom purchases in step */
+  function replaceItem(oldId: number | undefined, newId: number) {
+    const c = cats();
+    const at = oldId === undefined ? null : c.find((cat) => cat.items.includes(oldId));
+    if (build.items.includes(newId)) {
+      for (const cat of c) cat.items = cat.items.filter((x) => x !== newId);
+    }
+    if (at && oldId !== undefined) at.items.splice(at.items.indexOf(oldId), 1, newId);
+    else (c[Math.min(activeCategory(), c.length - 1)] ?? c[0]).items.push(newId);
+    setCategories(c);
+    if (sandbox.mode === "custom") setSandbox("owned", (o) => [...o.filter((x) => x !== oldId && x !== newId), newId]);
+    persist();
+  }
+
   function addCategory(name = "New section") {
     const c = cats();
     c.push({ name, items: [] });
@@ -210,7 +225,7 @@ export const state = createRoot(() => {
     result, setResult, progress, setProgress, error, setError,
     itemsById, heroesById, hero, kit, persist, restore, snapshot,
     sandbox, setSandbox, overrides, setMode, toggleOwned, setRank, setImbue,
-    activeCategory, setActiveCategory, setCategories, addItem, removeItem, moveItem, addCategory, renameCategory, removeCategory, loadBuild,
+    activeCategory, setActiveCategory, setCategories, addItem, removeItem, replaceItem, moveItem, addCategory, renameCategory, removeCategory, loadBuild,
   };
 });
 

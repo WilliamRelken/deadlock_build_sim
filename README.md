@@ -53,6 +53,25 @@ Add `?run` to the URL to simulate on load (`?b=<id>` = shared build, `#build=...
 | `web/scripts/calibrate.ts` | Fits simulator parameters to real fights per rank band |
 | `pb/pb_migrations` | `builds` collection (public create/read, immutable) |
 
+## Build optimizer
+
+The "Improve this build / Generate a build" panel scores items by simulated
+value (paired: every candidate faces exactly the same fights, spread over a
+pool of web workers) blended with real per-hero item performance from
+`item-stats.json`: pick rate, buy time and win-rate change versus the hero at
+the same final net worth (controls for "rich players buy expensive items"),
+shrunk for small samples. Improve tries every item in and out of the loadout
+at the current souls and re-checks the best swaps with 3x the fights.
+Generate buys the best value-per-soul item phase by phase (4k to 45k souls),
+selling the weakest when slots are full, and orders sections by real buy time.
+Results can be compared against the hero's typical real loadout (items 30%+
+of players buy, in buy-time order), a fairer baseline than a community
+build's item list. Generated builds beat baselines in the simulation by
+construction (they're optimized against it); trust picks where the simulated
+and real columns agree.
+
+`docker compose run --rm web-data` refreshes item-stats.json with game.json.
+
 ## Model limits
 
 No real movement, cover, melee/parry, minions or objectives; one engagement

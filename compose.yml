@@ -1,7 +1,7 @@
 # Local development
 #   docker compose up -d                   # vite dev server on :3000 + pocketbase on :8090
 #   docker compose run --rm web-build      # static build -> web/dist (served by pb on :8090)
-#   docker compose run --rm web-data       # refresh web/public/data/game.json from deadlock-api.com
+#   docker compose run --rm web-data       # refresh game.json + item-stats.json from deadlock-api.com
 #   docker compose run --rm match-data     # sample real matches -> web/public/data/calibration.json
 services:
   web:
@@ -41,7 +41,7 @@ services:
     profiles: [build]
     build: { context: ., target: web-dev }
     user: ${UID:-1000}:${GID:-1000}
-    command: node scripts/fetch-data.mjs
+    command: sh -c "node scripts/fetch-data.mjs && node scripts/item-stats.mjs"
     working_dir: /app/web
     environment: [HOME=/app/web]
     volumes: ["./web:/app/web"]
